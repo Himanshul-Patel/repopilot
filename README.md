@@ -1,96 +1,110 @@
 # RepoPilot
 
-**An AI-powered repository knowledge & peer PR review copilot built in modern Python.**
+**A local-first, privacy-safe review copilot for developers.** RepoPilot indexes your codebase, answers questions with verifiable `file:line` citations, and prepares you to review a PR: a **pre-review brief** (blast radius, callers, related tests, your team's rules) plus **draft-only** findings that cite real lines. It also works as an **MCP server**, so the AI tools you already use can query your repo through it.
 
-RepoPilot indexes codebases (code + docs), answers engineering questions with verifiable `file:line` citations, and runs grounded, caller-aware PR reviews focused on real **bugs, security issues, and team anti-patterns**—backed by hybrid retrieval, automated evals, tracing, and human-in-the-loop guardrails.
-
----
-
-## Why This Project Exists
-
-As engineers, we run into the same two bottlenecks every day:
-
-1. **Understanding unfamiliar codebases is slow.**
-   Keyword search (`grep`) finds exact names but misses intent. Pasting snippets into a chat window lacks repo-wide context and produces hallucinated paths, APIs, and line numbers.
-2. **Peer PR reviews are noisy and time-consuming.**
-   When you review a high volume of PRs—even with an AI assistant for the first pass—raw diff reviews miss:
-   - Callers and downstream blast radius outside the diff
-   - Related tests and documentation
-   - Team-specific conventions and recurring anti-patterns
-   - Proof that a flagged bug actually exists on a real line
-
-## What We're Solving
-
-RepoPilot tackles both problems with an **engineering-first** AI system—not a thin prompt wrapper:
-
-- **Grounded Codebase Q&A:** Hybrid retrieval (**BM25 + vector search + RRF + reranking**) returning exact `path:Lstart-Lend` citations, or explicitly abstaining (*"not enough context"*) instead of guessing.
-- **High-Signal Peer PR Reviews:** Expands diffs with enclosing symbols, callers, and test files; runs specialist review passes (bugs, security, team anti-patterns, missing tests); verifies every citation; filters out nitpick noise; and outputs **draft-only** reviews for human approval.
-- **Measurable Quality (Evals First):** Every chunking, retrieval, prompt, or model change is tested against a golden Q&A dataset (`Recall@k`, `MRR`, abstention accuracy, groundedness) instead of vibes.
-- **Provider & Compliance Flexibility:** One codebase serves two strictly separated profiles:
-  - **`personal` mode:** Built with **$0 free-tier production services** on public repos for learning and portfolio depth.
-  - **`work` mode:** Fail-closed local-only mode with no personal cloud dependencies—plugs directly into **office-approved AI agents via MCP** or an internal enterprise gateway (LiteLLM / Azure OpenAI / Bedrock / Vertex).
+> **Status: early development (M1 in progress).** The README describes the target design; the table below shows what actually works today. Nothing here posts to your PRs, ever.
 
 ---
 
-## High-Level Architecture (Target End State)
+## Quickstart (target for v0.1)
 
-```mermaid
-flowchart LR
-    subgraph Ingest["Ingestion Pipeline"]
-        Repo["Codebase + Docs"] --> Chunk["Line-Aware Chunker (sha256)"]
-        Chunk --> Embed["Embeddings"]
-        Embed --> Store[("SQLite (Stage 1) / Neon pgvector (Stage 2+)")]
-    end
-
-    subgraph Runtime["Retrieval, Review & Agent Layer (Python / FastAPI)"]
-        User["CLI / Web UI / MCP Client"] --> Guard["Upstash Redis Cache + Rate Limit"]
-        Guard --> Hyb["Hybrid Search (BM25 + Vector + RRF)"]
-        Hyb --> RR["Reranker (Jina)"]
-        RR --> Router["LLM Router (Gemini / Groq / Enterprise Gateway)"]
-        Router --> Tools["Read-Only Tools + Context Expander"]
-        Tools --> Verify["Citation Verifier & Noise Filter"]
-        Verify --> Draft["Draft Answer / PR Review (Human Approval)"]
-    end
-
-    Store --> Hyb
-    Runtime --> Obs["Langfuse Cloud (personal) / Local Logs (work)"]
-    Evals["Offline Eval Suite + CI Gate"] --> Runtime
+```bash
+uvx repopilot index .                      # index the current repo (local embeddings, no API key)
+uvx repopilot ask "where do we retry failed requests?"
+uvx repopilot review-pr https://github.com/OWNER/REPO/pull/123
 ```
 
 ---
 
-## Roadmap (Issues #1–#28)
+## Why
 
-RepoPilot is built incrementally from Python fundamentals to a production-grade app and workplace review tool:
+1. **Understanding unfamiliar code is slow.** `grep` finds names but misses intent; pasting snippets into a chat loses repo-wide context and invents paths and line numbers.
+2. **Reviewing PRs is noisy.** A raw diff hides callers and blast radius outside the diff, related tests, your team's conventions, and proof that a flagged bug is real.
 
-| Stage | Milestone | What Gets Built | Issues |
-|---|---|---|---|
-| **1** | **Fundamentals & CLI** | `uv`/`ruff`/`pyright`/`pytest`, `typer` CLI, line-aware chunker, Gemini client w/ retries, SQLite + NumPy embeddings, BM25 + vector + RRF hybrid search, Pydantic `review-diff` | [#1](https://github.com/Himanshul-Patel/repopilot/issues/1)–[#7](https://github.com/Himanshul-Patel/repopilot/issues/7) |
-| **2** | **FastAPI RAG Service & Evals** | Neon `pgvector` + Postgres FTS, Jina reranker, FastAPI + SSE `/ask` w/ citations & abstention, golden dataset (30–50 Q&A), offline eval harness & benchmark table | [#8](https://github.com/Himanshul-Patel/repopilot/issues/8)–[#13](https://github.com/Himanshul-Patel/repopilot/issues/13) |
-| **3** | **Agentic PR Review & MCP** | Multi-provider router (Gemini → Groq fallback), read-only repo tools, bounded PR review loop w/ citation check & human approval, MCP server | [#14](https://github.com/Himanshul-Patel/repopilot/issues/14)–[#17](https://github.com/Himanshul-Patel/repopilot/issues/17) |
-| **4** | **Production Hardening & Web UI** | Upstash Redis caching/rate limits, Langfuse Cloud tracing, GitHub Actions CI + eval gate, Docker + Render deploy, thin Next.js UI on Vercel | [#18](https://github.com/Himanshul-Patel/repopilot/issues/18)–[#22](https://github.com/Himanshul-Patel/repopilot/issues/22) |
-| **5** | **Workplace PR Review Mode** | Fail-closed `work` profile, enterprise LLM gateway adapter, `.repopilot/review_rules.md` rubric loader, caller/test context expander, multi-pass bug/security/anti-pattern review, local feedback loop | [#23](https://github.com/Himanshul-Patel/repopilot/issues/23)–[#28](https://github.com/Himanshul-Patel/repopilot/issues/28) |
+## What makes it different
+
+- **Verified citations or abstention.** Every cited `path:Lstart-Lend` is checked against the indexed commit. If there isn't enough context, it says so.
+- **Reviewer-first.** The pre-review brief works without an LLM (symbols, callers, tests); the LLM only adds the summary and draft findings. Findings need evidence and a concrete trigger, or they are dropped.
+- **Measured, not guessed.** Retrieval and review quality are benchmarked (Recall@k, MRR, abstention accuracy, review precision/recall). Results, including failures, are published in `evals/`.
+- **Local-first and private.** Works with zero API keys using local embeddings and storage. `work` mode is fail-closed and tested to make no outbound calls except an approved gateway.
+- **Meets you where you are.** CLI, MCP server (Claude Code, Cursor, VS Code), and a CI action.
 
 ---
 
-## Stack (Personal Mode — $0 Free Tier)
+## Roadmap
+
+| Milestone | Outcome | What gets built | Status |
+|---|---|---|---|
+| **M1: Walking skeleton** | Install, index, ask a cited question; no API key needed | `uv`/`ruff`/`pyright`/`pytest` + CI ([#1](../../issues/1)), CLI ([#2](../../issues/2)), git-aware chunker ([#3](../../issues/3)), provider and embedder interfaces ([#4](../../issues/4), [#5](../../issues/5)), hybrid search ([#6](../../issues/6)), `ask` ([#29](../../issues/29)), local embedder ([#30](../../issues/30)), mini eval ([#31](../../issues/31)), packaging ([#32](../../issues/32)), README ([#33](../../issues/33)), incremental indexing ([#34](../../issues/34)) | Not started |
+| **M2: Review MVP** | Pre-review brief + draft findings for a real PR | Review pipeline v1 ([#7](../../issues/7)), tree-sitter symbol index ([#35](../../issues/35)), context expander ([#26](../../issues/26)), rules ([#25](../../issues/25), [#38](../../issues/38)), `review-pr` ([#36](../../issues/36)), seeded-bug benchmark ([#37](../../issues/37)) | Not started |
+| **M3: Integration & trust** | Usable from your AI tools, provably private | Read-only tools ([#15](../../issues/15)), MCP server ([#17](../../issues/17)), security hardening ([#39](../../issues/39)), work profile ([#23](../../issues/23)), enterprise gateway ([#24](../../issues/24)), egress test ([#40](../../issues/40)) | Not started |
+| **M4: Quality & scale** | Numbers you can trust, large repos | Full evals ([#12](../../issues/12), [#13](../../issues/13), [#20](../../issues/20)), reranker ([#10](../../issues/10)), router ([#14](../../issues/14)), multi-pass review ([#27](../../issues/27)), optional agent loop ([#16](../../issues/16)), feedback loop ([#28](../../issues/28)), budgets ([#41](../../issues/41)), scale test ([#42](../../issues/42)), rule mining ([#43](../../issues/43)) | Not started |
+| **M5: Optional hosted demo & UI** | Public demo; not needed for the core tool | Neon/pgvector ([#8](../../issues/8), [#9](../../issues/9)), FastAPI ([#11](../../issues/11)), Redis ([#18](../../issues/18)), Langfuse ([#19](../../issues/19)), Docker/Render ([#21](../../issues/21)), web UI ([#22](../../issues/22)), GitHub Action ([#44](../../issues/44)) | Not started |
+
+---
+
+## Architecture
+
+**Target design** (what exists today is tracked in the Status column above):
+
+```mermaid
+flowchart LR
+    subgraph Index["Indexing (local)"]
+        Repo["git ls-files"] --> Chunk["Symbol-aware chunker (tree-sitter) + line fallback"]
+        Chunk --> Embed["Embedder (local default)"]
+        Embed --> Store[("SQLite: chunks, vectors, symbols, index_meta (commit SHA)")]
+    end
+
+    subgraph Use["Use"]
+        CLI["CLI"] --> Search["Hybrid search: BM25 + vector + RRF"]
+        MCP["MCP server"] --> Search
+        Search --> Ask["ask: grounded answer + citation check + abstention"]
+        PR["review-pr / review-diff"] --> Ctx["Context expander: enclosing symbol, callers, tests, team rules"]
+        Ctx --> Brief["Pre-review brief (no LLM needed)"]
+        Brief --> Passes["Review passes (LLMProvider)"]
+        Passes --> Verify["Evidence + citation verification, noise filter"]
+        Verify --> Draft["Draft findings (human approves; never posted)"]
+    end
+
+    Store --> Search
+    Store --> Ctx
+    Evals["Evals + CI gate"] -.-> Search
+    Evals -.-> Passes
+```
+
+## Stack
 
 | Layer | Technology |
 |---|---|
-| Language & Tooling | Python, `uv`, `ruff`, `pyright`, `pytest`, Pydantic v2, `typer` |
-| Backend API | FastAPI (async), SQLAlchemy 2.0, `asyncpg`, Alembic, `httpx` |
-| LLM (primary / fallback) | Google Gemini API (AI Studio) / Groq (or OpenRouter `:free`) |
-| Embeddings & Reranking | Gemini or Jina AI Embeddings + Jina Reranker |
-| Database & Vectors | SQLite + NumPy (Stage 1) → Neon Postgres + `pgvector` + FTS (Stage 2+) |
-| Cache & Rate Limiting | Upstash Redis |
-| Observability | Langfuse Cloud (Hobby tier) |
-| CI/CD & Hosting | GitHub Actions, Docker, Render (API), Vercel (thin Next.js UI) |
+| Language & tooling | Python, `uv`, `ruff`, `pyright`, `pytest`, Pydantic v2, `typer`, `rich` |
+| Storage & search | SQLite (+ NumPy, later `sqlite-vec` if needed), `rank-bm25` |
+| Code understanding | tree-sitter (Python, TS/JS first) |
+| Embeddings | Local (Ollama / sentence-transformers) by default; Gemini optional |
+| LLMs | Gemini (free tier) with Groq fallback; any OpenAI-compatible gateway in `work` mode |
+| Integration | MCP server, GitHub CLI/API (read-only), GitHub Action |
+| Optional hosted demo | FastAPI, Neon pgvector, Upstash, Langfuse, Render, Vercel |
 
----
+## Design principles
 
-## Design Principles
+- **Draft-only, human-in-the-loop.** RepoPilot never posts comments on anyone's PR.
+- **Verify before showing.** Paths, line ranges and quoted text are checked programmatically.
+- **Untrusted input.** Repo files and diffs are treated as data, never instructions; secret-like files are never indexed.
+- **Interfaces first.** All LLM and embedding access goes through `LLMProvider` and `Embedder`, so personal and work profiles share one codebase.
+- **No heavy agent frameworks first.** Raw SDKs and plain modules keep every step visible.
 
-- **No heavy agent frameworks first:** Stages 1–3 use raw provider SDKs and clean Python modules so every retrieval, retry, and tool-loop mechanism is transparent.
-- **Draft-only, human-in-the-loop:** RepoPilot never auto-posts review comments onto teammates' PRs.
-- **Verify before displaying:** Cited file paths and line numbers are checked programmatically.
-- **Data boundary by design:** Only **public or sample repos** should ever be indexed when using free-tier cloud APIs. Work repositories must run under `REPOPILOT_PROFILE=work` with local storage and office-approved AI endpoints/MCP clients only.
+## Data boundary
+
+- `personal` profile: use free-tier cloud APIs on **public or sample repos only** (enforced in code).
+- `work` profile (`REPOPILOT_PROFILE=work`): local storage and local embeddings by default; startup fails if a personal cloud service is configured; only your approved gateway may be called (tested).
+
+## Non-goals
+
+- Auto-posting review comments or approving PRs.
+- Indexing private code through free-tier cloud services.
+- A general-purpose coding agent. RepoPilot supports your review and understanding; it doesn't write your code.
+
+## Limitations (planned languages and known gaps)
+
+- First-class symbol support for Python and TS/JS; other languages fall back to line-based chunks.
+- Caller detection is static and can miss dynamic calls, re-exports and reflection; the brief says so.
+- Free-tier rate limits make large indexing slow with cloud embeddings; use the local embedder.
