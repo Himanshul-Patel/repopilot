@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Virtual env & tool caches
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets & local index data
+.env
+.env.*
+!.env.example
+.repopilot/
+*.db
+*.sqlite
+*.sqlite3
+
+# OS / editor
+.DS_Store
